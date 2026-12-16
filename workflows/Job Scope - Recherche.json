@@ -1,0 +1,292 @@
+{
+  "name": "Job Scope - Recherche",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "JobScope IA - Trouve les offres qui te correspondent",
+        "formDescription": "Décris ton parcours et le poste que tu cherches.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Ton profil",
+              "fieldType": "textarea",
+              "placeholder": "7 ans en gestion de projet e-commerce, en reconversion vers l'IA, je cherche un poste de Product Owner IA",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7,
+      "position": [
+        0,
+        0
+      ],
+      "id": "bc8621f7-d37c-4dde-bb9c-2eb123fc0c61",
+      "name": "On form submission",
+      "webhookId": "44b9cf0b-f3fb-489b-84c3-87611247e116"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://litellm.jedha.co/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "openai/text-embedding-3-small"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json[\"Ton profil\"] }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        0
+      ],
+      "id": "d25ef96c-3b66-4984-ad92-647ac2bfd685",
+      "name": "HTTP Request1",
+      "credentials": {
+        "openAiApi": {
+          "id": "A8Ef1UIU1JZNXcjH",
+          "name": "OpenAI_credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://jvjtqfokslmkykplvosw.supabase.co/rest/v1/rpc/match_offers",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query_embedding",
+              "value": "={{ JSON.stringify($json.data[0].embedding) }}"
+            },
+            {
+              "name": "match_count",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        464,
+        0
+      ],
+      "id": "39d5c63b-1251-46e3-b08c-1db5381bcdd0",
+      "name": "HTTP Request",
+      "credentials": {
+        "supabaseApi": {
+          "id": "SHMwT3Bs4D5diyzJ",
+          "name": "Supabase-Augustin"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "offres",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        688,
+        0
+      ],
+      "id": "01a16504-b69b-4d84-b4e1-a86abac01938",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "openai/gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "OPENAI/GPT-4O-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Tu es un conseiller en recrutement spécialisé dans les métiers de l'IA.\nOn te donne le profil d'un candidat et une liste d'offres d'emploi.\nPour chaque offre, explique en 2 phrases maximum pourquoi elle correspond au profil, puis cite un point que le candidat devrait renforcer.\n\nRègles :\n- Base-toi UNIQUEMENT sur le texte du profil et des offres fournis. N'invente aucune information.\n- Si une information manque, dis-le plutôt que de la deviner.\n- Réponds UNIQUEMENT avec un JSON valide, sans texte autour ni balises de code, au format :\n{\"analyses\": [{\"id\": <id de l'offre>, \"pourquoi\": \"...\", \"a_renforcer\": \"...\"}]}"
+            },
+            {
+              "content": "=PROFIL DU CANDIDAT :\n{{ $('On form submission').first().json[\"Ton profil\"] }}\n\nOFFRES :\n{{ JSON.stringify($json.offres) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        912,
+        0
+      ],
+      "id": "225a5a54-bb73-4467-966a-b3f5e4cae241",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "A8Ef1UIU1JZNXcjH",
+          "name": "OpenAI_credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.output[0].content[0].text;\n\n// 1. Valider le JSON\nlet parsed;\ntry {\n  parsed = JSON.parse(raw);\n} catch (error) {\n  return [{ json: { error: true, message: \"JSON invalide : \" + error.message, raw } }];\n}\nif (!Array.isArray(parsed.analyses)) {\n  return [{ json: { error: true, message: \"Champ 'analyses' manquant\", raw } }];\n}\n\n// 2. Relier chaque analyse à la vraie offre (données factuelles de Supabase)\nconst offres = $('Aggregate').first().json.offres;\n\nconst resultats = parsed.analyses\n  .map((a) => {\n    const offre = offres.find((o) => o.id === a.id);\n    return offre ? { ...offre, pourquoi: a.pourquoi, a_renforcer: a.a_renforcer } : null;\n  })\n  .filter(Boolean);\n\nreturn [{ json: { error: false, resultats } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1264,
+        0
+      ],
+      "id": "8a1d2f24-dd84-4c63-863e-710e45e0f42d",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { error, message, resultats } = $input.first().json;\n\nif (error) {\n  return [{ json: { html: \"<p>Désolé, l'analyse a échoué. Réessaie dans un instant.</p>\" } }];\n}\n\nconst formatSalaire = (o) => {\n  if (o.salary_min == null) return \"Salaire non communiqué\";\n  const unite = o.salary_max < 2000 ? \" € / jour (freelance)\" : \" € / an\";\n  return o.salary_min === o.salary_max\n    ? o.salary_min + unite\n    : o.salary_min + \" – \" + o.salary_max + unite;\n};\n\nconst cartes = resultats.map((o, i) => `\n  <div style=\"border:1px solid #ddd;border-radius:8px;padding:12px;margin-bottom:12px;text-align:left\">\n    <h3 style=\"margin:0 0 4px\">${i + 1}. <a href=\"${o.url}\" target=\"_blank\">${o.title}</a></h3>\n    <p style=\"margin:0;color:#666\">${o.company} · ${o.location} · ${formatSalaire(o)}</p>\n    <p style=\"margin:4px 0;color:#666\">Correspondance : ${Math.round(o.similarity * 100)} %</p>\n    <p><strong>Pourquoi :</strong> ${o.pourquoi}</p>\n    <p><strong>À renforcer :</strong> ${o.a_renforcer}</p>\n  </div>`).join(\"\");\n\nreturn [{ json: { html: `<h2>Tes ${resultats.length} offres les plus proches</h2>${cartes}` } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        0
+      ],
+      "id": "147f98fe-8a5f-4cdd-9b41-87da96744b93",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ $json.html }}"
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.6,
+      "position": [
+        1712,
+        0
+      ],
+      "id": "f0184690-2322-4d79-bb58-5822176fa258",
+      "name": "Form",
+      "webhookId": "5c5b4b05-3c6c-464d-a89f-0ba42c79ff42"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "34476700-502e-4a79-b730-478bfd3b0bba",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "644cb2fadaf799142cabedc804be74ca15a60aa2cb7fb443c746a73e415e7dbe"
+  },
+  "nodeGroups": [],
+  "id": "rTNjk0vNqWzSsEKU",
+  "tags": []
+}

@@ -196,7 +196,6 @@
       "webhookId": "5c5b4b05-3c6c-464d-a89f-0ba42c79ff42"
     }
   ],
-  "pinData": {},
   "connections": {
     "On form submission": {
       "main": [

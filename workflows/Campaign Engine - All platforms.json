@@ -1,0 +1,396 @@
+{
+  "name": "Campaign Engine - All platforms",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "campaign-all-axm",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        -144
+      ],
+      "id": "be0bc693-38bc-47a3-b6e1-5ec1241d639b",
+      "name": "Receive Campaign Brief",
+      "webhookId": "700a95fe-f64f-4c44-bce0-2aa48bb65881"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "openai/gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "OPENAI/GPT-4O-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a communications specialist. You write campaign content in JSON format.\nAlways respond with a single JSON object. No extra text outside the JSON."
+            },
+            {
+              "content": "=Write campaign content for the organization {{ $json.body.org }}.\nTopic: {{ $json.body.topic }}\nTone: {{ $json.body.tone }}\n\nWrite content for three platforms at once:\n- \"article\": a long and detailed blog article, max 2000 characters\n- \"twitter_post\": a short punchy tweet with hashtags, max 280 characters\n- \"linkedin_post\": a short professional LinkedIn post with a call to action, max 500 characters\n- \"image_prompt\": a detailed description of one campaign visual suitable for all three platforms\n\nReturn a JSON object with this exact structure:\n{\n\"article\": \"...\",\n\"twitter_post\": \"...\",\n\"linkedin_post\": \"...\",\n\"image_prompt\": \"...\"\n}\n\nRules for the content of each field:\n- Write plain text only. Do not put JSON characters such as { or } inside the field values.\n- Do not invent quotes. Only quote a real person if you are certain of the exact wording; otherwise, do not quote anyone.\n- Respect the max characters limit of each field."
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1184,
+        -128
+      ],
+      "id": "2dd3f9fd-036d-4b3d-a411-dc12bb71d451",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "A8Ef1UIU1JZNXcjH",
+          "name": "OpenAI_credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawText = $input.first().json.output[0].content[0].text;\n\nlet parsed;\ntry {\n\tparsed = JSON.parse(rawText);\n} catch (error) {\n\treturn [{ json: { error: true, message: error.message, raw: rawText } }];\n}\n\nconst requiredFields = [\"article\", \"twitter_post\", \"linkedin_post\", \"image_prompt\"];\nconst missingFields = requiredFields.filter((f) => !parsed[f]);\n\nif (missingFields.length > 0) {\n\treturn [{ json: { error: true, message: \"Missing fields: \" + missingFields.join(\", \"), raw: rawText } }];\n}\n\nreturn [{ json: { error: false, ...parsed } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        -128
+      ],
+      "id": "22196cb3-7dbc-48aa-a6ba-3ce6228bb10f",
+      "name": "Validating the schema"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "dde47328-9320-4e19-90dd-6368cf37e641",
+              "leftValue": "={{ $json.error }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1760,
+        -128
+      ],
+      "id": "f09df463-ece0-4617-849c-dc60e6aadee8",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://litellm.jedha.co/v1/images/generations",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"model\": \"openai/gpt-image-2.5-flare\",\n    \"prompt\": $json.image_prompt,\n    \"size\": \"1536x1024\",\n    \"quality\": \"medium\",\n    \"output_format\": \"png\"\n  }\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 180000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1984,
+        -32
+      ],
+      "id": "c7887f2f-b458-4783-8280-024b7fba5d84",
+      "name": "Generate visual",
+      "credentials": {
+        "openAiApi": {
+          "id": "A8Ef1UIU1JZNXcjH",
+          "name": "OpenAI_credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decode OpenAI GPT Image response to n8n binary.data.\nconst items = $input.all();\nconst results = [];\nfor (const item of items) {\n\tconst base64 = item.json?.data?.[0]?.b64_json;\n\tif (!base64 || typeof base64 !== \"string\") {\n\t\tthrow new Error(\"OpenAI did not return data[0].b64_json\");\n\t}\n\tconst buffer = Buffer.from(base64, \"base64\");\n\tconst binary = await this.helpers.prepareBinaryData(buffer, \"campaign.png\", \"image/png\");\n\tresults.push({ json: { image_generated: true }, binary: { data: binary } });\n}\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        -32
+      ],
+      "id": "eb724024-2e80-4fd3-a3c7-c716c4aaa796",
+      "name": "Decode GPT image"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        2608,
+        -112
+      ],
+      "id": "5f456e62-4762-4e0b-9c7a-cf5d051250e7",
+      "name": "Image + content"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node: Build HTML infographic from existing binary image\n\nconst org = $(\"Receive Campaign Brief\").first().json.body.org || \"\";\nconst topic = $(\"Receive Campaign Brief\").first().json.body.topic || \"\";\n\nconst article = $(\"Validating the schema\").first().json.article || \"\";\nconst twitter = $(\"Validating the schema\").first().json.twitter_post || \"\";\nconst linkedin = $(\"Validating the schema\").first().json.linkedin_post || \"\";\n\nconst item = $input.first();\n\nif (!item.binary?.data) {\n\tthrow new Error(\"No binary image found in binary.data\");\n}\n\n// Read the existing image binary from the previous node\nconst imageBuffer = await this.helpers.getBinaryDataBuffer(0, \"data\");\nconst mimeType = item.binary.data.mimeType || \"image/jpeg\";\n\n// Create an embeddable source from the exact binary returned by OpenAI\nconst imageSrc = `data:${mimeType};base64,${imageBuffer.toString(\"base64\")}`;\n\n// Small helper to avoid breaking the HTML if text contains <, >, &, etc.\nfunction escapeHtml(value) {\n\treturn String(value)\n\t\t.replace(/&/g, \"&amp;\")\n\t\t.replace(/</g, \"&lt;\")\n\t\t.replace(/>/g, \"&gt;\")\n\t\t.replace(/\"/g, \"&quot;\")\n\t\t.replace(/'/g, \"&#039;\");\n}\n\nconst html = `\n<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"UTF-8\">\n  <title>${escapeHtml(topic)}</title>\n  <style>\n    body { font-family: Arial, sans-serif; margin: 0; padding: 40px; background: #f6f6f6; color: #222; }\n    .card { max-width: 1100px; margin: auto; background: white; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.12); }\n    .hero img { width: 100%; display: block; }\n    .content { padding: 40px; }\n    h1 { margin-top: 0; font-size: 42px; line-height: 1.1; }\n    .org { font-weight: bold; color: #0f766e; margin-bottom: 20px; text-transform: uppercase; letter-spacing: 0.06em; }\n    .section { margin-top: 30px; }\n    .section h2 { font-size: 24px; margin-bottom: 10px; color: #111827; }\n    .article { font-size: 18px; line-height: 1.6; white-space: pre-wrap; }\n    .post { background: #f0fdfa; border-left: 5px solid #0f766e; padding: 20px; border-radius: 10px; white-space: pre-wrap; font-size: 17px; line-height: 1.5; }\n  </style>\n</head>\n<body>\n  <div class=\"card\">\n    <div class=\"hero\">\n      <img src=\"${imageSrc}\" alt=\"Generated campaign image\">\n    </div>\n    <div class=\"content\">\n      <div class=\"org\">${escapeHtml(org)}</div>\n      <h1>${escapeHtml(topic)}</h1>\n\n      <div class=\"section\">\n        <h2>Article</h2>\n        <div class=\"article\">${escapeHtml(article)}</div>\n      </div>\n\n      <div class=\"section\">\n        <h2>Twitter / X post</h2>\n        <div class=\"post\">${escapeHtml(twitter)}</div>\n      </div>\n\n      <div class=\"section\">\n        <h2>LinkedIn post</h2>\n        <div class=\"post\">${escapeHtml(linkedin)}</div>\n      </div>\n    </div>\n  </div>\n</body>\n</html>\n`;\n\nreturn [\n\t{\n\t\tjson: { org, topic, article, twitter, linkedin, html },\n\t\tbinary: item.binary,\n\t},\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2832,
+        -112
+      ],
+      "id": "09b64b2a-500b-40d7-b584-51dc60f2460a",
+      "name": "HTML page"
+    },
+    {
+      "parameters": {
+        "tableId": "campaigns",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "topic",
+              "fieldValue": "={{ $json.topic }}"
+            },
+            {
+              "fieldId": "org",
+              "fieldValue": "={{ $json.org }}"
+            },
+            {
+              "fieldId": "tone",
+              "fieldValue": "={{ $('Receive Campaign Brief').first().json.body.tone }}"
+            },
+            {
+              "fieldId": "article",
+              "fieldValue": "={{ $json.article }}"
+            },
+            {
+              "fieldId": "twitter_post",
+              "fieldValue": "={{ $json.twitter }}"
+            },
+            {
+              "fieldId": "linkedin_post",
+              "fieldValue": "={{ $json.linkedin }}"
+            },
+            {
+              "fieldId": "html_content",
+              "fieldValue": "={{ $json.html }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3056,
+        -112
+      ],
+      "id": "21dd2d68-4348-432c-9b26-038b02a8ac22",
+      "name": "Create a row",
+      "credentials": {
+        "supabaseApi": {
+          "id": "SHMwT3Bs4D5diyzJ",
+          "name": "Supabase-Augustin"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n\t{\n\t\tjson: {\n\t\t\thtml_content: $input.first().json.html_content,\n\t\t},\n\t},\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3280,
+        -112
+      ],
+      "id": "f5149d79-8fad-4b53-bdda-16a438d63211",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html_content }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3504,
+        -112
+      ],
+      "id": "b1f6c268-7f82-48e8-a888-a71ec2c5cd76",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Campaign Brief": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Validating the schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validating the schema": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate visual",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Image + content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate visual": {
+      "main": [
+        [
+          {
+            "node": "Decode GPT image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decode GPT image": {
+      "main": [
+        [
+          {
+            "node": "Image + content",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Image + content": {
+      "main": [
+        [
+          {
+            "node": "HTML page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML page": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a row": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b1750e4e-7af2-4dd3-b62c-aabd42db9186",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "644cb2fadaf799142cabedc804be74ca15a60aa2cb7fb443c746a73e415e7dbe"
+  },
+  "nodeGroups": [],
+  "id": "28X7qTfuA49LUUCm",
+  "tags": []
+}
